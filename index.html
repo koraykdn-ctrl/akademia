@@ -562,20 +562,27 @@ function buildHedefInfo(s, exams, tur){
   const hedef = hedefTotal(s, tur);
   if(hedef==null) return null;
   const list = (exams||[]).filter(e=>e.tur===tur).sort((a,b)=>(a.tarih||"").localeCompare(b.tarih||""));
-  const last = list[list.length-1], prev = list[list.length-2];
+  const n = list.length;
+  const last = list[n-1];
+  const avgOf = arr => arr.length ? arr.reduce((a,e)=>a+examTotalNet(e),0)/arr.length : null;
+  const ort = avgOf(list);
+  const oncekiOrt = n>1 ? avgOf(list.slice(0,-1)) : null;
+  const r2 = x => x==null ? null : Math.round(x*100)/100;
   const subs = hedefSubjectsFor(s,tur).map(sub=>{
     const t = hedefSubTarget(s,tur,sub.key);
     if(t==null) return null;
     let net = null;
-    if(last){ const v=(last.subjects&&last.subjects[sub.key])||{}; net = Math.round(calcNet(v.d,v.y)*100)/100; }
-    return { label: sub.label, hedef: t, net };
+    if(n){
+      net = list.reduce((a,e)=>{ const v=(e.subjects&&e.subjects[sub.key])||{}; return a+calcNet(v.d,v.y); },0)/n;
+    }
+    return { label: sub.label, hedef: t, net: r2(net) };
   }).filter(Boolean);
   return {
-    hedef: Math.round(hedef*100)/100,
-    count: list.length,
-    sonNet: last ? Math.round(examTotalNet(last)*100)/100 : null,
-    oncekiNet: prev ? Math.round(examTotalNet(prev)*100)/100 : null,
-    ortNet: list.length ? Math.round(list.reduce((a,e)=>a+examTotalNet(e),0)/list.length*100)/100 : null,
+    hedef: r2(hedef),
+    count: n,
+    ortNet: r2(ort),
+    sonNet: last ? r2(examTotalNet(last)) : null,
+    oncekiOrt: r2(oncekiOrt),
     subs
   };
 }
@@ -595,14 +602,14 @@ function subGapHTML(hedef, net){
 function hedefProgressHTML(info, label, yil, bolum){
   if(!info) return "";
   const head = `<div style="font-weight:700;font-size:13px;color:#152C47;margin-bottom:6px">${esc(label)} hedef net: ${fmt1(info.hedef)} <span style="font-weight:500;color:#6B7280;font-size:11.5px">(${esc(bolum||"hedef bölüm")} · ${esc(yil)} son yerleşen)</span></div>`;
-  if(info.sonNet==null) return `<div style="margin-bottom:16px">${head}<div class="empty-msg">Henüz ${esc(label)} denemesi girilmedi.</div></div>`;
-  const gap = info.hedef - info.sonNet;
-  const pct = Math.max(0, Math.min(100, info.sonNet/info.hedef*100));
+  if(info.ortNet==null) return `<div style="margin-bottom:16px">${head}<div class="empty-msg">Henüz ${esc(label)} denemesi girilmedi.</div></div>`;
+  const gap = info.hedef - info.ortNet;
+  const pct = Math.max(0, Math.min(100, info.ortNet/info.hedef*100));
   const col = gap<=0 ? "#10b981" : pct>=80 ? "#e0a72a" : "#dc4c4c";
   let trend = "";
-  if(info.oncekiNet!=null){
-    const dlt = info.sonNet - info.oncekiNet;
-    trend = ` · <span style="color:${dlt>=0?'#047857':'#B91C1C'};font-weight:600">${dlt>=0?'↑ +':'↓ '}${fmt1(dlt)} net (önceki denemeye göre)</span>`;
+  if(info.oncekiOrt!=null){
+    const dlt = info.ortNet - info.oncekiOrt;
+    trend = ` · <span style="color:${dlt>=0?'#047857':'#B91C1C'};font-weight:600">${dlt>=0?'↑ +':'↓ '}${fmt1(dlt)} net (son denemeyle ortalamadaki değişim)</span>`;
   }
   const subRows = info.subs.map(sc=>{
     const net = sc.net!=null ? sc.net : 0;
@@ -617,8 +624,8 @@ function hedefProgressHTML(info, label, yil, bolum){
   }).join("");
   return `<div style="margin-bottom:18px">${head}
     <div style="background:#EEF0F3;border-radius:8px;height:12px;overflow:hidden"><div style="width:${pct.toFixed(0)}%;height:100%;background:${col}"></div></div>
-    <div style="font-size:12.5px;margin:6px 0 8px;color:#374151">Son deneme: <b>${fmt1(info.sonNet)}</b> · ${gap<=0 ? `<b style="color:#047857">hedef net aşıldı (+${fmt1(-gap)})</b>` : `hedefe <b style="color:#B91C1C">${fmt1(gap)} net</b> kaldı`}${trend}${info.ortNet!=null? ` · ortalama ${fmt1(info.ortNet)}`:""}</div>
-    ${subRows ? `<div style="font-size:11px;font-weight:700;color:#9CA3AF;text-transform:uppercase;margin-top:8px">Son denemede ders bazında</div>${subRows}`:""}
+    <div style="font-size:12.5px;margin:6px 0 8px;color:#374151">Ortalama (${info.count} deneme): <b>${fmt1(info.ortNet)}</b> · ${gap<=0 ? `<b style="color:#047857">hedef net aşıldı (+${fmt1(-gap)})</b>` : `hedefe <b style="color:#B91C1C">${fmt1(gap)} net</b> kaldı`}${trend}${info.sonNet!=null? ` · son deneme ${fmt1(info.sonNet)}`:""}</div>
+    ${subRows ? `<div style="font-size:11px;font-weight:700;color:#9CA3AF;text-transform:uppercase;margin-top:8px">Deneme ortalamasına göre ders bazında</div>${subRows}`:""}
   </div>`;
 }
 function hedefSummaryInnerHTML(s, exams){
@@ -652,17 +659,16 @@ function hedefNetCardHTML(s){
 }
 function hedefMessageLines(s, exams, forStudent){
   const out = [];
-  [["TYT","TYT"],["AYT","AYT"]].forEach(([tur,label])=>{
+  ["TYT","AYT"].forEach(tur=>{
     const info = buildHedefInfo(s, exams, tur);
-    if(!info || info.sonNet==null) return;
-    const gap = info.hedef - info.sonNet;
+    if(!info || info.ortNet==null) return;
+    const gap = info.hedef - info.ortNet;
     out.push(forStudent
-      ? `${label} hedef net: ${fmt1(info.hedef)} · son denemen ${fmt1(info.sonNet)} → ${gap<=0 ? "hedef net aşıldı 🎉" : "hedefe "+fmt1(gap)+" net kaldı"}`
-      : `${label} hedef net (${s.hedefBolum||"hedef bölüm"} son yerleşen): ${fmt1(info.hedef)}, son deneme ${fmt1(info.sonNet)} → ${gap<=0 ? "hedef net aşıldı" : "hedefe "+fmt1(gap)+" net kaldı"}`);
+      ? `${tur} hedef net: ${fmt1(info.hedef)} · deneme ortalaman ${fmt1(info.ortNet)} → ${gap<=0 ? "hedef net aşıldı 🎉" : "hedefe "+fmt1(gap)+" net kaldı"}`
+      : `${tur} hedef net (${s.hedefBolum||"hedef bölüm"} son yerleşen): ${fmt1(info.hedef)}, deneme ortalaması ${fmt1(info.ortNet)} → ${gap<=0 ? "hedef net aşıldı" : "hedefe "+fmt1(gap)+" net kaldı"}`);
   });
   return out;
 }
-
 
 /* ---------------- branş denemelerinden TYT / AYT toplamı (genel denemelerden ayrı hesap) ---------------- */
 const BRANS_TYT_MAP = [
@@ -2869,7 +2875,7 @@ function renderExams(){
 
   return `
     <div class="card">
-      <div class="card-head"><div class="card-title">🎯 Hedefe Uzaklık</div></div>
+      <div class="card-head"><div class="card-title">🎯 Hedefe Uzaklık (deneme ortalamasına göre)</div></div>
       <div class="card-body" id="hedef-summary">${hedefSummaryInnerHTML(s, d.exams)}</div>
     </div>
     ${hedefNetCardHTML(s)}
