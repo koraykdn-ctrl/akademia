@@ -541,6 +541,128 @@ function deleteBransDeneme(bid){
   render();
 }
 
+
+/* ---------------- hedef net (hedef bölümün son yerleşen adayının netleri) ---------------- */
+function alanOfStudent(s){ return (s && ["SAY","EA","SÖZ","DİL"].includes(s.alan)) ? s.alan : "SAY"; }
+function getHedefNet(s){ const h=(s&&s.hedefNet)||{}; return { yil: h.yil||"2026", tyt: h.tyt||{}, ayt: h.ayt||{} }; }
+function hedefSubTarget(s, tur, key){
+  const raw = getHedefNet(s)[tur==="TYT"?"tyt":"ayt"][key];
+  if(raw===undefined || raw===null || String(raw).trim()==="") return null;
+  const v = parseFloat(String(raw).replace(",","."));
+  return isNaN(v) ? null : v;
+}
+function hedefSubjectsFor(s, tur){ return tur==="TYT" ? TYT_EXAM_SUBJECTS : aytSubjectsFor(alanOfStudent(s)); }
+function hedefTotal(s, tur){
+  let any=false, sum=0;
+  hedefSubjectsFor(s,tur).forEach(sub=>{ const v=hedefSubTarget(s,tur,sub.key); if(v!=null){ any=true; sum+=v; } });
+  return any ? sum : null;
+}
+function fmt1(x){ return (Math.round(x*10)/10).toFixed(1); }
+function buildHedefInfo(s, exams, tur){
+  const hedef = hedefTotal(s, tur);
+  if(hedef==null) return null;
+  const list = (exams||[]).filter(e=>e.tur===tur).sort((a,b)=>(a.tarih||"").localeCompare(b.tarih||""));
+  const last = list[list.length-1], prev = list[list.length-2];
+  const subs = hedefSubjectsFor(s,tur).map(sub=>{
+    const t = hedefSubTarget(s,tur,sub.key);
+    if(t==null) return null;
+    let net = null;
+    if(last){ const v=(last.subjects&&last.subjects[sub.key])||{}; net = Math.round(calcNet(v.d,v.y)*100)/100; }
+    return { label: sub.label, hedef: t, net };
+  }).filter(Boolean);
+  return {
+    hedef: Math.round(hedef*100)/100,
+    count: list.length,
+    sonNet: last ? Math.round(examTotalNet(last)*100)/100 : null,
+    oncekiNet: prev ? Math.round(examTotalNet(prev)*100)/100 : null,
+    ortNet: list.length ? Math.round(list.reduce((a,e)=>a+examTotalNet(e),0)/list.length*100)/100 : null,
+    subs
+  };
+}
+function gapBadgeHTML(hedef, net){
+  if(hedef==null) return "";
+  const diff = hedef - net;
+  return diff <= 0
+    ? `<span class="siralama-badge ok">✓ hedef net aşıldı (+${fmt1(-diff)})</span>`
+    : `<span class="siralama-badge bad">Hedefe ${fmt1(diff)} net</span>`;
+}
+function subGapHTML(hedef, net){
+  if(hedef==null) return "";
+  const diff = hedef - net;
+  const col = diff<=0 ? "#047857" : "#B91C1C";
+  return `<span style="color:${col};font-size:10.5px;font-weight:600">hedef ${fmt1(hedef)} · ${diff<=0? "+"+fmt1(-diff) : "−"+fmt1(diff)}</span>`;
+}
+function hedefProgressHTML(info, label, yil, bolum){
+  if(!info) return "";
+  const head = `<div style="font-weight:700;font-size:13px;color:#152C47;margin-bottom:6px">${esc(label)} hedef net: ${fmt1(info.hedef)} <span style="font-weight:500;color:#6B7280;font-size:11.5px">(${esc(bolum||"hedef bölüm")} · ${esc(yil)} son yerleşen)</span></div>`;
+  if(info.sonNet==null) return `<div style="margin-bottom:16px">${head}<div class="empty-msg">Henüz ${esc(label)} denemesi girilmedi.</div></div>`;
+  const gap = info.hedef - info.sonNet;
+  const pct = Math.max(0, Math.min(100, info.sonNet/info.hedef*100));
+  const col = gap<=0 ? "#10b981" : pct>=80 ? "#e0a72a" : "#dc4c4c";
+  let trend = "";
+  if(info.oncekiNet!=null){
+    const dlt = info.sonNet - info.oncekiNet;
+    trend = ` · <span style="color:${dlt>=0?'#047857':'#B91C1C'};font-weight:600">${dlt>=0?'↑ +':'↓ '}${fmt1(dlt)} net (önceki denemeye göre)</span>`;
+  }
+  const subRows = info.subs.map(sc=>{
+    const net = sc.net!=null ? sc.net : 0;
+    const sp = sc.hedef>0 ? Math.max(0,Math.min(100,net/sc.hedef*100)) : 100;
+    const d = sc.hedef - net;
+    const c = d<=0 ? "#10b981" : sp>=80 ? "#e0a72a" : "#dc4c4c";
+    return `<div style="display:grid;grid-template-columns:110px 1fr 110px;gap:8px;align-items:center;font-size:12px;margin:3px 0">
+      <span style="color:#374151">${esc(sc.label)}</span>
+      <div style="background:#EEF0F3;border-radius:6px;height:8px;overflow:hidden"><div style="width:${sp.toFixed(0)}%;height:100%;background:${c}"></div></div>
+      <span style="text-align:right;color:#374151">${sc.net!=null?fmt1(sc.net):"—"} / ${fmt1(sc.hedef)} ${sc.net!=null?`<b style="color:${d<=0?'#047857':'#B91C1C'}">${d<=0?'+'+fmt1(-d):'−'+fmt1(d)}</b>`:""}</span>
+    </div>`;
+  }).join("");
+  return `<div style="margin-bottom:18px">${head}
+    <div style="background:#EEF0F3;border-radius:8px;height:12px;overflow:hidden"><div style="width:${pct.toFixed(0)}%;height:100%;background:${col}"></div></div>
+    <div style="font-size:12.5px;margin:6px 0 8px;color:#374151">Son deneme: <b>${fmt1(info.sonNet)}</b> · ${gap<=0 ? `<b style="color:#047857">hedef net aşıldı (+${fmt1(-gap)})</b>` : `hedefe <b style="color:#B91C1C">${fmt1(gap)} net</b> kaldı`}${trend}${info.ortNet!=null? ` · ortalama ${fmt1(info.ortNet)}`:""}</div>
+    ${subRows ? `<div style="font-size:11px;font-weight:700;color:#9CA3AF;text-transform:uppercase;margin-top:8px">Son denemede ders bazında</div>${subRows}`:""}
+  </div>`;
+}
+function hedefSummaryInnerHTML(s, exams){
+  const tyt = buildHedefInfo(s, exams, "TYT");
+  const ayt = buildHedefInfo(s, exams, "AYT");
+  if(!tyt && !ayt) return `<div class="empty-msg">Hedef net girilmedi. Aşağıdaki "Hedef Net" kartına hedef bölümün son yerleşen adayının netlerini gir.</div>`;
+  const hn = getHedefNet(s);
+  return hedefProgressHTML(tyt,"TYT",hn.yil,s.hedefBolum) + hedefProgressHTML(ayt,"AYT",hn.yil,s.hedefBolum);
+}
+function hedefNetCardHTML(s){
+  const hn = getHedefNet(s);
+  const inp = (tur,sub)=>{
+    const raw = hn[tur==="TYT"?"tyt":"ayt"][sub.key];
+    return `<div class="field" style="min-width:120px"><label>${esc(sub.label)} <span class="exam-sub-max">/${sub.max}</span></label>
+      <input type="number" step="0.25" min="0" max="${sub.max}" data-hedefnet="${tur==="TYT"?"tyt":"ayt"}:${sub.key}" value="${esc(raw===undefined?"":raw)}" placeholder="net"/></div>`;
+  };
+  const tT = hedefTotal(s,"TYT"), aT = hedefTotal(s,"AYT");
+  return `<div class="card">
+    <div class="card-head"><div class="card-title">🎯 Hedef Net — ${esc(s.hedefBolum||"hedef bölüm girilmedi")}</div></div>
+    <div class="card-body">
+      <p class="share-desc">Hedef bölüme yerleşen son adayın net sayılarını gir. Öğrenci her denemeden sonra bu nete ne kadar yaklaştığını görür (öğrenci/veli sayfasında da yer alır).</p>
+      <div class="field" style="max-width:160px;margin-bottom:10px"><label>Yerleşme Yılı</label>
+        <input type="text" data-hedefnet="yil" value="${esc(hn.yil)}" placeholder="2026"/></div>
+      <div class="exam-summary-title">TYT hedef netleri ${tT!=null?`<strong>Toplam ${fmt1(tT)}</strong>`:""}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px">${TYT_EXAM_SUBJECTS.map(sub=>inp("TYT",sub)).join("")}</div>
+      <div class="exam-summary-title">AYT hedef netleri (${esc(alanOfStudent(s))}) ${aT!=null?`<strong>Toplam ${fmt1(aT)}</strong>`:""}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px">${aytSubjectsFor(alanOfStudent(s)).map(sub=>inp("AYT",sub)).join("")}</div>
+      ${s.alan ? "" : `<div class="empty-msg" style="margin-top:8px">Not: Öğrencinin alanı seçili değil; AYT için SAY varsayıldı. Profil'den alanı seç.</div>`}
+    </div>
+  </div>`;
+}
+function hedefMessageLines(s, exams, forStudent){
+  const out = [];
+  [["TYT","TYT"],["AYT","AYT"]].forEach(([tur,label])=>{
+    const info = buildHedefInfo(s, exams, tur);
+    if(!info || info.sonNet==null) return;
+    const gap = info.hedef - info.sonNet;
+    out.push(forStudent
+      ? `${label} hedef net: ${fmt1(info.hedef)} · son denemen ${fmt1(info.sonNet)} → ${gap<=0 ? "hedef net aşıldı 🎉" : "hedefe "+fmt1(gap)+" net kaldı"}`
+      : `${label} hedef net (${s.hedefBolum||"hedef bölüm"} son yerleşen): ${fmt1(info.hedef)}, son deneme ${fmt1(info.sonNet)} → ${gap<=0 ? "hedef net aşıldı" : "hedefe "+fmt1(gap)+" net kaldı"}`);
+  });
+  return out;
+}
+
 /* ---------------- sıra tahmini (koçun kendi referans noktalarıyla, çok noktalı interpolasyon) ---------------- */
 const AYT_ALAN_KEYS = ["SAY","EA","SÖZ","DİL"];
 
@@ -794,6 +916,12 @@ function buildSharePayload(studentId){
     tytAvgNet: s.tytAvgNet!=null ? Math.round(s.tytAvgNet*10)/10 : null,
     aytAvgNet: s.aytAvgNet!=null ? Math.round(s.aytAvgNet*10)/10 : null,
     tytPoints, aytPoints,
+    hedefNet: (()=>{
+      const tyt = buildHedefInfo(s, d.exams||[], "TYT");
+      const ayt = buildHedefInfo(s, d.exams||[], "AYT");
+      if(!tyt && !ayt) return null;
+      return { yil: getHedefNet(s).yil, tyt: tyt||null, ayt: ayt||null };
+    })(),
     bransOzet,
     upcomingAppointment: upcoming ? { tarih: upcoming.tarih, saat: upcoming.saat, aciklama: upcoming.aciklama||"" } : null,
     openHomework,
@@ -1369,9 +1497,25 @@ function closeBackupModal(){ state.backupOpen = false; state.backupMsg = null; r
 function cleanPhoneForWhatsApp(raw){
   let digits = String(raw||"").replace(/\D/g, "");
   if(!digits) return "";
-  if(digits.startsWith("0")) digits = digits.slice(1);
-  if(!digits.startsWith("90")) digits = "90" + digits;
+  if(digits.startsWith("00")) digits = digits.slice(2);            // 0090...
+  if(digits.startsWith("90") && digits.length>=12 && digits[2]==="0") digits = "90" + digits.slice(3); // +90 (0532...)
+  if(!digits.startsWith("90")){
+    if(digits.startsWith("0")) digits = digits.slice(1);
+    digits = "90" + digits;
+  }
   return digits;
+}
+/* WhatsApp'ı güvenli aç: popup engellenirse aynı sekmede aç, çok uzun metni panoya kopyala */
+function openWhatsAppChat(phone, text, preWin){
+  let url = `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`;
+  if(url.length > 1900){
+    try{ navigator.clipboard.writeText(text); }catch(e){}
+    alert("Mesaj çok uzun olduğu için panoya kopyalandı. WhatsApp sohbeti açılınca yapıştır (Ctrl+V).");
+    url = `https://api.whatsapp.com/send?phone=${phone}`;
+  }
+  if(preWin && !preWin.closed){ preWin.location.href = url; return; }
+  const w = window.open(url, "_blank");
+  if(!w) window.location.href = url;
 }
 function turkishDate(iso){
   if(!iso) return "—";
@@ -1467,8 +1611,7 @@ function sendDayAgendaToSelf(tarih){
   lines.push("");
   lines.push("Akademia YKS");
   const text = lines.join("\n");
-  const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
-  window.open(url, "_blank");
+  openWhatsAppChat(phone, text);
 }
 
 
@@ -1605,6 +1748,7 @@ function sendWhatsApp(){
       const lastNet = info.lastAyt ? examTotalNet(info.lastAyt).toFixed(1) : null;
       lines.push(`AYT ortalama net: ${info.aytAvg.toFixed(1)} (${info.aytCount} deneme)${lastNet? `, son deneme: ${lastNet}`:""}`);
     }
+    hedefMessageLines(s, info.d.exams, false).forEach(l=>lines.push(l));
     lines.push("");
   }
 
@@ -1624,8 +1768,7 @@ function sendWhatsApp(){
   lines.push("İyi çalışmalar dileriz.");
   lines.push("Psikolog Koray KÜDEN");
   const text = lines.join("\n");
-  const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
-  window.open(url, "_blank");
+  openWhatsAppChat(phone, text);
 }
 
 async function sendWhatsAppToStudent(){
@@ -1638,6 +1781,8 @@ async function sendWhatsAppToStudent(){
     alert("Önce Profil sekmesinde 'Öğrenci Telefon' alanını doldurman gerekiyor.");
     return;
   }
+  // await'ten sonra window.open tarayıcıda engellenir; pencereyi tıklama anında aç
+  const preWin = window.open("about:blank", "_blank");
   // öğrenciye link olmadan mesaj göndermenin bir anlamı yok — henüz oluşturulmadıysa şimdi oluştur
   if(!s.shareToken){
     await enableShareForStudent(id);
@@ -1652,6 +1797,7 @@ async function sendWhatsAppToStudent(){
   lines.push(`Konu ilerlemen: %${info.pct}`);
   if(info.tytAvg!=null) lines.push(`TYT ortalama netin: ${info.tytAvg.toFixed(1)} (${info.tytCount} deneme)`);
   if(info.aytAvg!=null) lines.push(`AYT ortalama netin: ${info.aytAvg.toFixed(1)} (${info.aytCount} deneme)`);
+  hedefMessageLines(s, info.d.exams, true).forEach(l=>lines.push(l));
   lines.push("");
 
   // tamamlanan konular — ders ders, konu konu (bu hafta, diğer yerlerdeki gibi)
@@ -1676,8 +1822,7 @@ async function sendWhatsAppToStudent(){
   lines.push("Başarılar!");
   lines.push("Psikolog Koray KÜDEN");
   const text = lines.join("\n");
-  const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
-  window.open(url, "_blank");
+  openWhatsAppChat(phone, text, preWin);
 }
 
 function sendWeekPlanToParent(){
@@ -1713,8 +1858,7 @@ function sendWeekPlanToParent(){
   lines.push("İyi çalışmalar dileriz.");
   lines.push("Psikolog Koray KÜDEN");
   const text = lines.join("\n");
-  const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
-  window.open(url, "_blank");
+  openWhatsAppChat(phone, text);
 }
 
 /* ---------------- tiny DOM helpers ---------------- */
@@ -2425,11 +2569,12 @@ function lineChartSVG(points, opts){
 }
 
 function examSubjectRowsHTML(exam){
+  const stu = activeStudent();
   return examSubjects(exam).map(sub=>{
     const v = (exam.subjects && exam.subjects[sub.key]) || {d:"",y:"",b:""};
     const net = calcNet(v.d, v.y);
     return `<div class="exam-sub-row" data-examid="${exam.id}" data-subkey="${sub.key}">
-      <span class="exam-sub-label">${esc(sub.label)} <span class="exam-sub-max">/${sub.max}</span></span>
+      <span class="exam-sub-label">${esc(sub.label)} <span class="exam-sub-max">/${sub.max}</span><br><span class="exam-sub-gap">${subGapHTML(hedefSubTarget(stu, exam.tur, sub.key), net)}</span></span>
       <input type="number" min="0" data-examfield="d" value="${esc(v.d)}" placeholder="D" class="exam-num">
       <input type="number" min="0" data-examfield="y" value="${esc(v.y)}" placeholder="Y" class="exam-num">
       <input type="number" min="0" data-examfield="b" value="${esc(v.b)}" placeholder="B" class="exam-num">
@@ -2591,6 +2736,7 @@ function renderExams(){
         ${exam.tarih && exam.ad ? `<span style="font-size:11.5px;opacity:.7">${exam.tarih.split("-").reverse().join(".")}</span>` : ""}
         <span style="font-size:12.5px;font-weight:600;background:rgba(255,255,255,.15);padding:2px 8px;border-radius:6px">Net ${net.toFixed(1)}</span>
         ${siraStr ? `<span style="font-size:11.5px;opacity:.85">${siraStr}</span>` : ""}
+        <span class="exam-hedef-badge">${gapBadgeHTML(hedefTotal(s, exam.tur), net)}</span>
         ${deltaBadge}
         <button class="icon-btn" data-action="delete-exam" style="color:#fff;opacity:.7;margin-left:4px">${svg('trash')}</button>
         <span style="font-size:14px;opacity:.7">${isOpen?"▲":"▼"}</span>
@@ -2623,6 +2769,11 @@ function renderExams(){
   }
 
   return `
+    <div class="card">
+      <div class="card-head"><div class="card-title">🎯 Hedefe Uzaklık</div></div>
+      <div class="card-body" id="hedef-summary">${hedefSummaryInnerHTML(s, d.exams)}</div>
+    </div>
+    ${hedefNetCardHTML(s)}
     <div class="card">
       <div class="card-head"><div class="card-title">⚙️ Sıralama Referans Noktaları</div></div>
       <div class="card-body">
@@ -2659,14 +2810,14 @@ function renderExams(){
               }
               return `<div style="margin:4px 0 6px"><span class="siralama-badge auto">${sira} sıralama (ort.)</span>${deltaHTML}</div>`;
             })()}
-            ${lineChartSVG(tytPoints)}
+            ${lineChartSVG(tytPoints, {target: hedefTotal(s,"TYT")})}
           </div>
           <div>
             <div class="exam-summary-title">AYT Ortalama Net <strong>${aytAvg.toFixed(2)}</strong> <span class="exam-summary-count">(${aytExams.length} deneme)</span></div>
             ${aytExams.length && Object.keys(aytAlanSira).length ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 6px">
               ${AYT_ALAN_KEYS.filter(k=>aytAlanSira[k]!=null).map(k=>`<span class="siralama-badge auto${aytRefKey===k?' ':" "}">${k}: ≈ ${formatSiralamaEstimate(aytAlanSira[k])}</span>`).join("")}
             </div>` : ""}
-            ${lineChartSVG(aytPoints)}
+            ${lineChartSVG(aytPoints, {target: hedefTotal(s,"AYT")})}
           </div>
         </div>
         <div class="grid2" style="margin-top:16px">
@@ -2753,6 +2904,31 @@ function renderBransDenemeAnalizi(){
   </div>`;
 }
 
+/* ---------------- dashboard: ortalama net + sıralama (canlı hesap) ---------------- */
+function studentExamStats(s){
+  ensureStudentData(s.id);
+  const exams = (state.cache[s.id] && state.cache[s.id].exams) || [];
+  const tyt = exams.filter(e=>e.tur==="TYT");
+  const ayt = exams.filter(e=>e.tur==="AYT");
+  const avg = list => list.length ? list.reduce((a,e)=>a+examTotalNet(e),0)/list.length : null;
+  const tytAvg = tyt.length ? avg(tyt) : (s.tytAvgNet!=null ? s.tytAvgNet : null);
+  const aytAvg = ayt.length ? avg(ayt) : (s.aytAvgNet!=null ? s.aytAvgNet : null);
+  const byDate = list => [...list].sort((a,b)=>(a.tarih||"").localeCompare(b.tarih||""));
+  const lastAyt = byDate(ayt).pop(), lastTyt = byDate(tyt).pop();
+  const manualRaw = (lastAyt && lastAyt.tahminiSiralama) || (lastTyt && lastTyt.tahminiSiralama) || s.latestSiralama || null;
+  const manual = manualRaw ? Number(String(manualRaw).replace(/[^\d]/g,"")) : null;
+  let sira = null, auto = false;
+  if(manual){ sira = manual; }
+  else {
+    const key = aytRefKeyForStudent(s);
+    let bin = null;
+    if(aytAvg!=null && key) bin = estimateSiralamaBin(key, aytAvg);
+    if(bin==null && tytAvg!=null) bin = estimateSiralamaBin("TYT", tytAvg);
+    if(bin!=null && bin>0){ sira = Math.round(bin*1000); auto = true; }
+  }
+  return { tytAvg, aytAvg, sira, auto };
+}
+
 /* ---------------- render: dashboard ---------------- */
 function renderDashboard(){
   if(state.students.length===0){
@@ -2762,14 +2938,16 @@ function renderDashboard(){
     const pct = s.total? Math.round((s.completed/s.total)*100) : 0;
     const overdue = isMeetingOverdue(s);
     const hedef = s.hedefSiralama ? Number(String(s.hedefSiralama).replace(/[^\d]/g,"")) : null;
-    const latest = s.latestSiralama ? Number(String(s.latestSiralama).replace(/[^\d]/g,"")) : null;
+    const st = studentExamStats(s);
+    const latest = st.sira;
+    const pre = st.auto ? "~" : "";
     let siralamaCell = "—";
     if(latest){
       if(hedef){
         const ok = latest <= hedef;
-        siralamaCell = `<span class="dash-siralama ${ok?'ok':'bad'}">${latest.toLocaleString('tr-TR')}</span>`;
+        siralamaCell = `<span class="dash-siralama ${ok?'ok':'bad'}" title="${st.auto?'Ortalama nete göre hesaplanan tahmin':'Elle girilen'}">${pre}${latest.toLocaleString('tr-TR')}</span>`;
       } else {
-        siralamaCell = latest.toLocaleString('tr-TR');
+        siralamaCell = pre + latest.toLocaleString('tr-TR');
       }
     }
     return `<tr data-action="select-student" data-id="${s.id}" class="dash-row">
@@ -2784,8 +2962,8 @@ function renderDashboard(){
           <span>%${pct}</span>
         </div>
       </td>
-      <td class="dash-center">${s.tytAvgNet!=null? s.tytAvgNet.toFixed(1) : "—"}</td>
-      <td class="dash-center">${s.aytAvgNet!=null? s.aytAvgNet.toFixed(1) : "—"}</td>
+      <td class="dash-center">${st.tytAvg!=null? st.tytAvg.toFixed(1) : "—"}</td>
+      <td class="dash-center">${st.aytAvg!=null? st.aytAvg.toFixed(1) : "—"}</td>
       <td class="dash-center">${siralamaCell}</td>
       <td class="dash-center">${s.lastMeetingDate? s.lastMeetingDate.split('-').reverse().join('.') : "—"}</td>
     </tr>`;
@@ -3097,8 +3275,8 @@ function attachEvents(root){
           }
         }
       }
-      else if(action==="send-whatsapp") sendWhatsApp();
-      else if(action==="send-whatsapp-student"){ (async ()=>{ await sendWhatsAppToStudent(); })(); }
+      else if(action==="send-whatsapp"){ try{ sendWhatsApp(); }catch(err){ console.error(err); alert("WhatsApp mesajı hazırlanamadı: "+err.message); } }
+      else if(action==="send-whatsapp-student"){ (async ()=>{ try{ await sendWhatsAppToStudent(); }catch(err){ console.error(err); alert("WhatsApp mesajı hazırlanamadı: "+err.message); } })(); }
       else if(action==="add-exam") addExam(el.dataset.tur);
       else if(action==="add-brans-deneme"){
         if(el.dataset.brans){
@@ -3136,6 +3314,20 @@ function attachEvents(root){
   if(coachPhoneEl){
     coachPhoneEl.oninput = (e)=>{ saveCoachPhone(e.target.value); };
   }
+
+  // hedef net girişleri
+  root.querySelectorAll("[data-hedefnet]").forEach(el=>{
+    el.onchange = ()=>{
+      const id = state.activeId; const s = activeStudent(); if(!s) return;
+      const cur = getHedefNet(s);
+      const next = { yil: cur.yil, tyt: {...cur.tyt}, ayt: {...cur.ayt} };
+      const k = el.dataset.hedefnet;
+      if(k==="yil") next.yil = el.value.trim() || "2026";
+      else { const [grp,key] = k.split(":"); next[grp][key] = el.value; }
+      updateStudent(id, { hedefNet: next });
+      render();
+    };
+  });
 
   // çok noktalı sıralama referansı
   root.querySelectorAll("[data-siraref-key]").forEach(row=>{
@@ -3251,6 +3443,19 @@ function attachEvents(root){
           const d = activeData();
           const exam = d.exams.find(e=>e.id===card.dataset.examid);
           if(exam) totalEl.textContent = examTotalNet(exam).toFixed(2);
+        }
+        {
+          const stu = activeStudent();
+          const d2 = activeData();
+          const exam2 = d2.exams.find(e=>e.id===(card && card.dataset.examid));
+          if(stu && exam2 && card){
+            const gEl = subRow.querySelector(".exam-sub-gap");
+            if(gEl) gEl.innerHTML = subGapHTML(hedefSubTarget(stu, exam2.tur, subRow.dataset.subkey), calcNet(subRow.querySelector('[data-examfield="d"]').value, subRow.querySelector('[data-examfield="y"]').value));
+            const hb = card.querySelector(".exam-hedef-badge");
+            if(hb) hb.innerHTML = gapBadgeHTML(hedefTotal(stu, exam2.tur), examTotalNet(exam2));
+            const sumEl = document.getElementById("hedef-summary");
+            if(sumEl) sumEl.innerHTML = hedefSummaryInnerHTML(stu, d2.exams);
+          }
         }
       } else {
         const card = el.closest("[data-examid]");
@@ -3417,10 +3622,12 @@ function renderShareNotFound(){
 function renderShareView(payload){
   const pct = payload.progressPct || 0;
   const app = document.getElementById("app");
+  const hn = payload.hedefNet || null;
   const tytChart = (payload.tytPoints && payload.tytPoints.length>0)
-    ? lineChartSVG(payload.tytPoints.map(p=>({v:p.net, label: p.tarih? p.tarih.slice(5):""})), {h:110}) : "";
+    ? lineChartSVG(payload.tytPoints.map(p=>({v:p.net, label: p.tarih? p.tarih.slice(5):""})), {h:110, target: hn && hn.tyt ? hn.tyt.hedef : null}) : "";
   const aytChart = (payload.aytPoints && payload.aytPoints.length>0)
-    ? lineChartSVG(payload.aytPoints.map(p=>({v:p.net, label: p.tarih? p.tarih.slice(5):""})), {h:110}) : "";
+    ? lineChartSVG(payload.aytPoints.map(p=>({v:p.net, label: p.tarih? p.tarih.slice(5):""})), {h:110, target: hn && hn.ayt ? hn.ayt.hedef : null}) : "";
+  const hedefCardHTML = hn ? `<div class="share-card"><div class="share-section-title">🎯 Hedefe Uzaklık</div>${hedefProgressHTML(hn.tyt,"TYT",hn.yil,payload.hedefBolum)}${hedefProgressHTML(hn.ayt,"AYT",hn.yil,payload.hedefBolum)}</div>` : "";
   const bransOzet = payload.bransOzet || [];
   const bransChartsHTML = bransOzet.map(b=>`
     <div class="share-card">
@@ -3479,6 +3686,7 @@ function renderShareView(payload){
         <div class="share-section-title">👥 Son Toplantılar</div>
         ${meetingsHTML}
       </div>
+      ${hedefCardHTML}
       ${tytChart? `<div class="share-card"><div class="share-section-title">📊 TYT Net Gelişimi${payload.tytAvgNet!=null?` (ort. ${payload.tytAvgNet})`:""}</div>${tytChart}</div>` : ""}
       ${aytChart? `<div class="share-card"><div class="share-section-title">📊 AYT Net Gelişimi${payload.aytAvgNet!=null?` (ort. ${payload.aytAvgNet})`:""}</div>${aytChart}</div>` : ""}
       ${bransChartsHTML}
