@@ -663,6 +663,93 @@ function hedefMessageLines(s, exams, forStudent){
   return out;
 }
 
+
+/* ---------------- branş denemelerinden TYT / AYT toplamı (genel denemelerden ayrı hesap) ---------------- */
+const BRANS_TYT_MAP = [
+  { brans:"TYT Türkçe", label:"Türkçe", max:40, hedefKeys:["turkce"] },
+  { brans:"TYT Sosyal Bilimler", label:"Sosyal Bilimler", max:20, hedefKeys:["sosyal"] },
+  { brans:"TYT Matematik", label:"Matematik", max:40, hedefKeys:["matematik"] },
+  { brans:"TYT Fen Bilimleri", label:"Fen Bilimleri", max:20, hedefKeys:["fen"] },
+];
+const BRANS_AYT_MAT = { brans:"AYT Matematik", label:"Matematik", max:40, hedefKeys:["matematik"] };
+const BRANS_AYT_EDB = { brans:"AYT Edebiyat-Sosyal Bilimler-1", label:"Edebiyat - Sosyal-1", max:40, hedefKeys:["edebiyat_sosyal1"] };
+const BRANS_AYT_MAP = {
+  "SAY": [ BRANS_AYT_MAT, { brans:"AYT Fen Bilimleri", label:"Fen (Fiz+Kim+Biyo)", max:40, hedefKeys:["fizik","kimya","biyoloji"] } ],
+  "EA":  [ BRANS_AYT_MAT, BRANS_AYT_EDB ],
+  "SÖZ": [ BRANS_AYT_EDB ],
+  "DİL": [],
+};
+const BRANS_AYT_EXPECTED = { "SAY":2, "EA":2, "SÖZ":2, "DİL":1 };
+function bransAggregate(s, bransList, tur){
+  const alan = alanOfStudent(s);
+  const defs = tur==="TYT" ? BRANS_TYT_MAP : (BRANS_AYT_MAP[alan]||[]);
+  const expected = tur==="TYT" ? 4 : (BRANS_AYT_EXPECTED[alan]||defs.length);
+  const rows = [];
+  defs.forEach(def=>{
+    const items = (bransList||[]).filter(x=>x.brans===def.brans).sort((a,b)=>(a.tarih||"").localeCompare(b.tarih||""));
+    if(!items.length) return;
+    const avg = items.reduce((a,x)=>a+calcNet(x.d,x.y),0)/items.length;
+    const last = items[items.length-1];
+    let any=false, sum=0;
+    def.hedefKeys.forEach(k=>{ const v=hedefSubTarget(s,tur,k); if(v!=null){ any=true; sum+=v; } });
+    rows.push({ label:def.label, max:def.max, avg:Math.round(avg*100)/100, sonNet:Math.round(calcNet(last.d,last.y)*100)/100, count:items.length, hedef: any? sum : null });
+  });
+  if(!rows.length) return null;
+  const total = rows.reduce((a,r)=>a+r.avg,0);
+  const complete = rows.length===expected && expected===defs.length;
+  const hRows = rows.filter(r=>r.hedef!=null);
+  let sira = null;
+  if(complete){
+    const bin = estimateSiralamaBin(tur==="TYT" ? "TYT" : alan, total);
+    if(bin!=null && bin>0) sira = Math.round(bin*1000);
+  }
+  return JSON.parse(JSON.stringify({
+    rows, total: Math.round(total*100)/100, expected, complete, sira, alan,
+    hedefToplam: hRows.length ? Math.round(hRows.reduce((a,r)=>a+r.hedef,0)*100)/100 : null,
+    avgForHedef: hRows.length ? Math.round(hRows.reduce((a,r)=>a+r.avg,0)*100)/100 : null,
+  }));
+}
+function bransToplamHTML(agg, title){
+  const head = `<div class="exam-summary-title">${esc(title)}`;
+  if(!agg) return `<div>${head}</div><div class="empty-msg">Henüz bu sınav türü için branş denemesi girilmedi.</div></div>`;
+  const note = agg.complete ? "" : ` — eksik ders var`;
+  const sira = agg.sira ? `<span class="siralama-badge auto">~${agg.sira.toLocaleString("tr-TR")} sıralama (hesaplanan)</span>` : "";
+  const hedef = agg.hedefToplam!=null ? gapBadgeHTML(agg.hedefToplam, agg.avgForHedef) : "";
+  const rows = agg.rows.map(r=>{
+    const pct = Math.max(0, Math.min(100, r.avg/r.max*100));
+    const col = pct<40?'#dc4c4c':pct<65?'#e0a72a':'#10b981';
+    return `<div class="weak-row">
+      <span class="weak-label">${esc(r.label)} <span class="exam-sub-max">(${r.count} deneme)</span></span>
+      <div class="weak-bar"><div class="weak-bar-fill" style="width:${pct.toFixed(0)}%;background:${col}"></div></div>
+      <span class="weak-pct" style="min-width:96px">${fmt1(r.avg)}/${r.max} ${subGapHTML(r.hedef, r.avg)}</span>
+    </div>`;
+  }).join("");
+  return `<div>${head} <strong>${fmt1(agg.total)}</strong> <span class="exam-summary-count">(${agg.rows.length}/${agg.expected} ders${note})</span></div>
+    <div style="display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 8px">${sira}${hedef}</div>
+    <div class="weak-list">${rows}</div>
+  </div>`;
+}
+function renderBransToplamCard(s, d){
+  const tyt = bransAggregate(s, d.bransDenemeleri, "TYT");
+  const ayt = bransAggregate(s, d.bransDenemeleri, "AYT");
+  const alan = alanOfStudent(s);
+  const notes = [];
+  if(alan==="SÖZ") notes.push("SÖZ için Sosyal Bilimler-2 branş denemesi tanımlı değil, AYT toplamı eksik kalır.");
+  if(alan==="DİL") notes.push("DİL alanı için branş denemesi tanımlı değil.");
+  if(!s.alan) notes.push("Öğrencinin alanı seçili değil; AYT için SAY varsayıldı.");
+  return `<div class="card">
+    <div class="card-head"><div class="card-title">🧩 Branş Denemelerinden TYT / AYT Toplamı</div></div>
+    <div class="card-body">
+      <p class="share-desc">Her branştaki deneme ortalamaları toplanarak genel TYT/AYT neti gibi hesaplanır. Genel denemelerden ayrıdır; hedef net ve sıralama referansları da uygulanır.</p>
+      ${notes.length ? `<p class="share-desc" style="color:#B45309">${esc(notes.join(" "))}</p>` : ""}
+      <div class="grid2">
+        <div>${bransToplamHTML(tyt, "TYT (branş ortalamaları)")}</div>
+        <div>${bransToplamHTML(ayt, "AYT "+alan+" (branş ortalamaları)")}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
 /* ---------------- sıra tahmini (koçun kendi referans noktalarıyla, çok noktalı interpolasyon) ---------------- */
 const AYT_ALAN_KEYS = ["SAY","EA","SÖZ","DİL"];
 
@@ -916,6 +1003,11 @@ function buildSharePayload(studentId){
     tytAvgNet: s.tytAvgNet!=null ? Math.round(s.tytAvgNet*10)/10 : null,
     aytAvgNet: s.aytAvgNet!=null ? Math.round(s.aytAvgNet*10)/10 : null,
     tytPoints, aytPoints,
+    bransToplam: (()=>{
+      const t = bransAggregate(s, d.bransDenemeleri||[], "TYT");
+      const a = bransAggregate(s, d.bransDenemeleri||[], "AYT");
+      return (t||a) ? { tyt: t||null, ayt: a||null } : null;
+    })(),
     hedefNet: (()=>{
       const tyt = buildHedefInfo(s, d.exams||[], "TYT");
       const ayt = buildHedefInfo(s, d.exams||[], "AYT");
@@ -1754,6 +1846,13 @@ function sendWhatsApp(){
 
   if(info.bransOzet.length > 0){
     lines.push("*Branş Deneme Analizi*");
+    {
+      const bt = bransAggregate(s, info.d.bransDenemeleri||[], "TYT"), ba = bransAggregate(s, info.d.bransDenemeleri||[], "AYT");
+      const parts = [];
+      if(bt) parts.push(`TYT ${fmt1(bt.total)} (${bt.rows.length}/${bt.expected} ders)`);
+      if(ba) parts.push(`AYT ${fmt1(ba.total)} (${ba.rows.length}/${ba.expected} ders)`);
+      if(parts.length) lines.push("Branş ortalamaları toplamı: " + parts.join(", "));
+    }
     info.bransOzet.forEach(b=>{
       const trendEtiket = b.trend==="up" ? " (↑ ilerleme)" : b.trend==="down" ? " (↓ gerileme)" : "";
       lines.push(`${b.brans}: ort. ${b.avg.toFixed(1)} net (${b.count} deneme), son: ${b.lastNet.toFixed(1)}${trendEtiket}`);
@@ -2839,6 +2938,8 @@ function renderExams(){
       </div>
     </div>
 
+    ${renderBransToplamCard(s, d)}
+
     <div class="card"><div class="card-head"><div class="card-title">TYT Denemeleri</div></div>
       <div class="card-body">${tytExams.length===0? `<div class="empty-msg">Henüz TYT denemesi eklenmedi.</div>` : [...tytExams].reverse().map(examCardHTML).join("")}</div>
     </div>
@@ -3627,6 +3728,8 @@ function renderShareView(payload){
     ? lineChartSVG(payload.tytPoints.map(p=>({v:p.net, label: p.tarih? p.tarih.slice(5):""})), {h:110, target: hn && hn.tyt ? hn.tyt.hedef : null}) : "";
   const aytChart = (payload.aytPoints && payload.aytPoints.length>0)
     ? lineChartSVG(payload.aytPoints.map(p=>({v:p.net, label: p.tarih? p.tarih.slice(5):""})), {h:110, target: hn && hn.ayt ? hn.ayt.hedef : null}) : "";
+  const bt = payload.bransToplam || null;
+  const bransToplamShareHTML = bt ? `<div class="share-card"><div class="share-section-title">🧩 Branş Denemeleri Toplamı</div>${bt.tyt ? bransToplamHTML(bt.tyt,"TYT (branş ortalamaları)") : ""}${bt.ayt ? bransToplamHTML(bt.ayt,"AYT "+(bt.ayt.alan||"")+" (branş ortalamaları)") : ""}</div>` : "";
   const hedefCardHTML = hn ? `<div class="share-card"><div class="share-section-title">🎯 Hedefe Uzaklık</div>${hedefProgressHTML(hn.tyt,"TYT",hn.yil,payload.hedefBolum)}${hedefProgressHTML(hn.ayt,"AYT",hn.yil,payload.hedefBolum)}</div>` : "";
   const bransOzet = payload.bransOzet || [];
   const bransChartsHTML = bransOzet.map(b=>`
@@ -3689,6 +3792,7 @@ function renderShareView(payload){
       ${hedefCardHTML}
       ${tytChart? `<div class="share-card"><div class="share-section-title">📊 TYT Net Gelişimi${payload.tytAvgNet!=null?` (ort. ${payload.tytAvgNet})`:""}</div>${tytChart}</div>` : ""}
       ${aytChart? `<div class="share-card"><div class="share-section-title">📊 AYT Net Gelişimi${payload.aytAvgNet!=null?` (ort. ${payload.aytAvgNet})`:""}</div>${aytChart}</div>` : ""}
+      ${bransToplamShareHTML}
       ${bransChartsHTML}
       <div class="share-card">
         <div class="share-section-title">✅ Bu Hafta Tamamlanan Konular</div>
